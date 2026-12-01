@@ -1,0 +1,222 @@
+{
+  "tool": "webhook-signature-tester",
+  "version": "1.0.0",
+  "startedAt": "2026-12-01T17:30:52.411Z",
+  "timeoutMs": 3000,
+  "toleranceSec": 300,
+  "target": {
+    "url": "http://127.0.0.1:38455/hook",
+    "provider": "stripe"
+  },
+  "battery": {
+    "cases": [
+      {
+        "id": "valid-signature",
+        "name": "Valid signature accepted",
+        "expected": "2xx",
+        "requests": [
+          {
+            "label": "correctly signed payload",
+            "status": 200,
+            "durationMs": 17,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_1\",\"amount\":100}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Handler accepted a correctly signed payload."
+      },
+      {
+        "id": "tampered-body",
+        "name": "Tampered body rejected",
+        "expected": "4xx for every sub-request",
+        "requests": [
+          {
+            "label": "amount changed 100 -> 999999 after signing",
+            "status": 401,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"bad signature\"}"
+          },
+          {
+            "label": "duplicate-key smuggling (amount 999999 then 100; raw bytes never signed)",
+            "status": 200,
+            "durationMs": 1,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_1\",\"amount\":100}"
+          },
+          {
+            "label": "body reformatted (pretty-printed) after signing",
+            "status": 200,
+            "durationMs": 1,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_1\",\"amount\":100}"
+          }
+        ],
+        "verdict": "fail",
+        "detail": "Handler did NOT reject: \"duplicate-key smuggling (amount 999999 then 100; raw bytes never signed)\" (HTTP 200); \"body reformatted (pretty-printed) after signing\" (HTTP 200). Accepting unsigned bytes means forged payloads get processed. The duplicate-key and reformat variants only pass handlers that verify a re-serialized body instead of the raw bytes."
+      },
+      {
+        "id": "wrong-secret",
+        "name": "Wrong-secret signature rejected",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "signed with a different secret",
+            "status": 401,
+            "durationMs": 1,
+            "bodySnippet": "{\"error\":\"bad signature\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Signatures from another secret are rejected."
+      },
+      {
+        "id": "missing-signature",
+        "name": "Missing signature rejected",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "no signature header",
+            "status": 401,
+            "durationMs": 1,
+            "bodySnippet": "{\"error\":\"bad signature\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Unsigned requests are rejected."
+      },
+      {
+        "id": "replayed-timestamp",
+        "name": "Replayed old timestamp rejected",
+        "expected": "4xx (timestamp 3600 s old, tolerance 300 s)",
+        "requests": [
+          {
+            "label": "correctly signed but t=1796142652 (3600 s in the past)",
+            "status": 200,
+            "durationMs": 2,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_1\",\"amount\":100}"
+          }
+        ],
+        "verdict": "fail",
+        "detail": "Handler accepted a correctly signed request with a 1-hour-old timestamp — any captured webhook can be replayed forever."
+      },
+      {
+        "id": "malformed-json",
+        "name": "Malformed JSON handled (4xx, not 500)",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "valid signature over truncated JSON",
+            "status": 500,
+            "durationMs": 52,
+            "bodySnippet": "{\"error\":\"internal error\"}"
+          }
+        ],
+        "verdict": "fail",
+        "detail": "Malformed JSON produced HTTP 500 — a 500 here usually means an uncaught JSON.parse (often: parse happens before signature verification)."
+      },
+      {
+        "id": "oversized-body",
+        "name": "Oversized body does not crash/hang handler",
+        "expected": "response within 3000 ms, status < 500",
+        "requests": [
+          {
+            "label": "validly signed 1100026-byte body",
+            "status": 200,
+            "durationMs": 36,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_big\",\"amount\":null}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Handler answered HTTP 200 in 36 ms."
+      }
+    ],
+    "summary": {
+      "applicable": 7,
+      "passed": 4,
+      "failed": 3,
+      "skipped": 0,
+      "grade": "F",
+      "criticalFail": true
+    }
+  },
+  "scan": {
+    "file": "/home/hatch/workspace/agensi-wave6/webhook-signature-tester/examples/vulnerable-handler.mjs",
+    "checks": [
+      {
+        "id": "timing-safe-compare",
+        "name": "Timing-safe signature comparison (crypto.timingSafeEqual)",
+        "verdict": "fail",
+        "evidence": [
+          {
+            "line": 43,
+            "text": "if (!(provided == expected)) return send(res, 401, { error: 'bad signature' });"
+          }
+        ],
+        "detail": "No timingSafeEqual found; plain equality comparison at line 43 — string equality leaks how many leading characters matched, enabling byte-by-byte forgery."
+      },
+      {
+        "id": "raw-body-verification",
+        "name": "Signature verified over raw bytes (not after JSON.parse / re-serialization)",
+        "verdict": "fail",
+        "evidence": [
+          {
+            "line": 26,
+            "text": "const payload = JSON.parse(raw);"
+          },
+          {
+            "line": 32,
+            "text": "expected = `sha256=${createHmac('sha256', SECRET).update(reserialized).digest('hex')}`;"
+          },
+          {
+            "line": 38,
+            "text": "expected = createHmac('sha256', SECRET).update(`${t}.${reserialized}`).digest('hex');"
+          },
+          {
+            "line": 41,
+            "text": "expected = createHmac('sha256', SECRET).update(reserialized).digest('hex');"
+          },
+          {
+            "line": 27,
+            "text": "const reserialized = JSON.stringify(payload);"
+          }
+        ],
+        "detail": "JSON.parse at line 26 runs before the first createHmac at line 32. HMAC is fed a re-serialized body (line 32, line 38, line 41). Re-serialization changes the bytes (whitespace, key order, duplicate keys), so unsigned byte variants verify — sign and check the raw request body instead."
+      },
+      {
+        "id": "timestamp-tolerance",
+        "name": "Timestamp tolerance enforced (Stripe-style)",
+        "verdict": "fail",
+        "evidence": [
+          {
+            "line": 36,
+            "text": "const t = parts.t;"
+          }
+        ],
+        "detail": "Stripe-Signature is handled (line 34) but no tolerance window / age comparison was found — captured webhooks can be replayed indefinitely."
+      },
+      {
+        "id": "hardcoded-secret",
+        "name": "Secret not hardcoded in source",
+        "verdict": "fail",
+        "evidence": [
+          {
+            "line": 12,
+            "text": "const SECRET = '<redacted>';"
+          }
+        ],
+        "detail": "A secret-looking string literal is assigned in source (line 12, value redacted) — anyone with the code has the signing secret. Read it from the environment."
+      },
+      {
+        "id": "body-size-limit",
+        "name": "Request body-size limit present",
+        "verdict": "fail",
+        "evidence": [],
+        "detail": "No body-size limit found — an attacker can stream unbounded bodies into memory. Cap the body (e.g. 1 MB) and answer 413."
+      }
+    ],
+    "summary": {
+      "applicable": 5,
+      "passed": 0,
+      "failed": 5,
+      "skipped": 0
+    }
+  }
+}

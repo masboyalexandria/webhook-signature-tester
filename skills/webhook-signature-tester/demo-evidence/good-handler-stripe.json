@@ -1,0 +1,235 @@
+{
+  "tool": "webhook-signature-tester",
+  "version": "1.0.0",
+  "startedAt": "2026-12-01T17:30:51.718Z",
+  "timeoutMs": 3000,
+  "toleranceSec": 300,
+  "target": {
+    "url": "http://127.0.0.1:37475/hook",
+    "provider": "stripe"
+  },
+  "battery": {
+    "cases": [
+      {
+        "id": "valid-signature",
+        "name": "Valid signature accepted",
+        "expected": "2xx",
+        "requests": [
+          {
+            "label": "correctly signed payload",
+            "status": 200,
+            "durationMs": 74,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_1\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Handler accepted a correctly signed payload."
+      },
+      {
+        "id": "tampered-body",
+        "name": "Tampered body rejected",
+        "expected": "4xx for every sub-request",
+        "requests": [
+          {
+            "label": "amount changed 100 -> 999999 after signing",
+            "status": 401,
+            "durationMs": 4,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          },
+          {
+            "label": "duplicate-key smuggling (amount 999999 then 100; raw bytes never signed)",
+            "status": 401,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          },
+          {
+            "label": "body reformatted (pretty-printed) after signing",
+            "status": 401,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "All tampered variants rejected — the handler verifies the exact raw bytes that were signed."
+      },
+      {
+        "id": "wrong-secret",
+        "name": "Wrong-secret signature rejected",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "signed with a different secret",
+            "status": 401,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Signatures from another secret are rejected."
+      },
+      {
+        "id": "missing-signature",
+        "name": "Missing signature rejected",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "no signature header",
+            "status": 400,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"missing signature\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Unsigned requests are rejected."
+      },
+      {
+        "id": "replayed-timestamp",
+        "name": "Replayed old timestamp rejected",
+        "expected": "4xx (timestamp 3600 s old, tolerance 300 s)",
+        "requests": [
+          {
+            "label": "correctly signed but t=1796142651 (3600 s in the past)",
+            "status": 400,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"timestamp outside tolerance\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Stale timestamps are rejected — captured requests cannot be replayed."
+      },
+      {
+        "id": "malformed-json",
+        "name": "Malformed JSON handled (4xx, not 500)",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "valid signature over truncated JSON",
+            "status": 400,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"invalid JSON\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Malformed JSON gets a clean 4xx."
+      },
+      {
+        "id": "oversized-body",
+        "name": "Oversized body does not crash/hang handler",
+        "expected": "response within 3000 ms, status < 500",
+        "requests": [
+          {
+            "label": "validly signed 1100026-byte body",
+            "status": 413,
+            "durationMs": 13,
+            "bodySnippet": "{\"error\":\"payload too large\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Handler answered HTTP 413 in 13 ms."
+      }
+    ],
+    "summary": {
+      "applicable": 7,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "grade": "A",
+      "criticalFail": false
+    }
+  },
+  "scan": {
+    "file": "/home/hatch/workspace/agensi-wave6/webhook-signature-tester/examples/good-handler.mjs",
+    "checks": [
+      {
+        "id": "timing-safe-compare",
+        "name": "Timing-safe signature comparison (crypto.timingSafeEqual)",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "line": 6,
+            "text": "import { createHmac, timingSafeEqual } from 'node:crypto';"
+          },
+          {
+            "line": 21,
+            "text": "return timingSafeEqual(expectedDigest, provided);"
+          }
+        ],
+        "detail": "Signatures are compared with timingSafeEqual."
+      },
+      {
+        "id": "raw-body-verification",
+        "name": "Signature verified over raw bytes (not after JSON.parse / re-serialization)",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "line": 15,
+            "text": "return createHmac('sha256', SECRET).update(data).digest();"
+          },
+          {
+            "line": 70,
+            "text": "payload = JSON.parse(rawBody.toString('utf8'));"
+          }
+        ],
+        "detail": "HMAC input is the raw request body; parsing happens after verification."
+      },
+      {
+        "id": "timestamp-tolerance",
+        "name": "Timestamp tolerance enforced (Stripe-style)",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "line": 11,
+            "text": "const TOLERANCE_SEC = 300;"
+          },
+          {
+            "line": 39,
+            "text": "if (ageSec > TOLERANCE_SEC) return { ok: false, status: 400, error: 'timestamp outside tolerance' };"
+          },
+          {
+            "line": 38,
+            "text": "const ageSec = Math.abs(Math.floor(Date.now() / 1000) - t);"
+          }
+        ],
+        "detail": "Stripe timestamps are checked against a tolerance window."
+      },
+      {
+        "id": "hardcoded-secret",
+        "name": "Secret not hardcoded in source",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "line": 9,
+            "text": "const SECRET = process.env.WEBHOOK_SECRET || '';"
+          }
+        ],
+        "detail": "No hardcoded secret literal found; secret comes from the environment/config."
+      },
+      {
+        "id": "body-size-limit",
+        "name": "Request body-size limit present",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "line": 12,
+            "text": "const MAX_BODY_BYTES = 1_000_000;"
+          },
+          {
+            "line": 60,
+            "text": "if (total > MAX_BODY_BYTES) { tooLarge = true; return; } // keep draining, stop storing"
+          },
+          {
+            "line": 64,
+            "text": "if (tooLarge) return send(res, 413, { error: 'payload too large' });"
+          }
+        ],
+        "detail": "A body-size limit is enforced."
+      }
+    ],
+    "summary": {
+      "applicable": 5,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    }
+  }
+}

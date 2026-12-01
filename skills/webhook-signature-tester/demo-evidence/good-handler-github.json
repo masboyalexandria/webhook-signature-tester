@@ -1,0 +1,133 @@
+{
+  "tool": "webhook-signature-tester",
+  "version": "1.0.0",
+  "startedAt": "2026-12-01T17:30:53.033Z",
+  "timeoutMs": 3000,
+  "toleranceSec": 300,
+  "target": {
+    "url": "http://127.0.0.1:33595/hook",
+    "provider": "github"
+  },
+  "battery": {
+    "cases": [
+      {
+        "id": "valid-signature",
+        "name": "Valid signature accepted",
+        "expected": "2xx",
+        "requests": [
+          {
+            "label": "correctly signed payload",
+            "status": 200,
+            "durationMs": 80,
+            "bodySnippet": "{\"received\":true,\"id\":\"evt_1\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Handler accepted a correctly signed payload."
+      },
+      {
+        "id": "tampered-body",
+        "name": "Tampered body rejected",
+        "expected": "4xx for every sub-request",
+        "requests": [
+          {
+            "label": "amount changed 100 -> 999999 after signing",
+            "status": 401,
+            "durationMs": 4,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          },
+          {
+            "label": "duplicate-key smuggling (amount 999999 then 100; raw bytes never signed)",
+            "status": 401,
+            "durationMs": 3,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          },
+          {
+            "label": "body reformatted (pretty-printed) after signing",
+            "status": 401,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "All tampered variants rejected — the handler verifies the exact raw bytes that were signed."
+      },
+      {
+        "id": "wrong-secret",
+        "name": "Wrong-secret signature rejected",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "signed with a different secret",
+            "status": 401,
+            "durationMs": 3,
+            "bodySnippet": "{\"error\":\"signature mismatch\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Signatures from another secret are rejected."
+      },
+      {
+        "id": "missing-signature",
+        "name": "Missing signature rejected",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "no signature header",
+            "status": 400,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"missing signature\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Unsigned requests are rejected."
+      },
+      {
+        "id": "replayed-timestamp",
+        "name": "Replayed old timestamp rejected",
+        "expected": "4xx",
+        "requests": [],
+        "verdict": "skip",
+        "detail": "Provider \"github\" signatures carry no timestamp, so there is nothing to replay-check. Replay protection for this provider must come from event-id deduplication in your handler, which this battery cannot observe."
+      },
+      {
+        "id": "malformed-json",
+        "name": "Malformed JSON handled (4xx, not 500)",
+        "expected": "4xx",
+        "requests": [
+          {
+            "label": "valid signature over truncated JSON",
+            "status": 400,
+            "durationMs": 2,
+            "bodySnippet": "{\"error\":\"invalid JSON\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Malformed JSON gets a clean 4xx."
+      },
+      {
+        "id": "oversized-body",
+        "name": "Oversized body does not crash/hang handler",
+        "expected": "response within 3000 ms, status < 500",
+        "requests": [
+          {
+            "label": "validly signed 1100026-byte body",
+            "status": 413,
+            "durationMs": 10,
+            "bodySnippet": "{\"error\":\"payload too large\"}"
+          }
+        ],
+        "verdict": "pass",
+        "detail": "Handler answered HTTP 413 in 10 ms."
+      }
+    ],
+    "summary": {
+      "applicable": 6,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 1,
+      "grade": "A",
+      "criticalFail": false
+    }
+  }
+}
